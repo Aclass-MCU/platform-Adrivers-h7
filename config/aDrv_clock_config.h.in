@@ -1,0 +1,30 @@
+#ifndef ADRV_CLOCK_CONFIG_H
+#define ADRV_CLOCK_CONFIG_H
+
+/* Auto-generated from aDrv_config.cmake — 请勿手动编辑 */
+
+#define ADRV_CLK_VOS_SCALE          @ADRV_CLK_VOS_SCALE@
+#define ADRV_CLK_HSE_STATE          @ADRV_CLK_HSE_STATE@
+#define ADRV_CLK_OSCILLATOR_TYPE    @ADRV_CLK_OSCILLATOR_TYPE@
+
+#define ADRV_CLK_PLL_STATE          @ADRV_CLK_PLL_STATE@
+#define ADRV_CLK_PLL_SOURCE         @ADRV_CLK_PLL_SOURCE@
+#define ADRV_CLK_PLLM               @ADRV_CLK_PLLM@
+#define ADRV_CLK_PLLN               @ADRV_CLK_PLLN@
+#define ADRV_CLK_PLLP               @ADRV_CLK_PLLP@
+#define ADRV_CLK_PLLQ               @ADRV_CLK_PLLQ@
+#define ADRV_CLK_PLLR               @ADRV_CLK_PLLR@
+#define ADRV_CLK_PLLFRACN           @ADRV_CLK_PLLFRACN@
+#define ADRV_CLK_PLLRGE             @ADRV_CLK_PLLRGE@
+#define ADRV_CLK_PLLVCOSEL          @ADRV_CLK_PLLVCOSEL@
+
+#define ADRV_CLK_SYSCLK_SOURCE      @ADRV_CLK_SYSCLK_SOURCE@
+#define ADRV_CLK_SYSCLK_DIV         @ADRV_CLK_SYSCLK_DIV@
+#define ADRV_CLK_HCLK_DIV           @ADRV_CLK_HCLK_DIV@
+#define ADRV_CLK_APB1_DIV           @ADRV_CLK_APB1_DIV@
+#define ADRV_CLK_APB2_DIV           @ADRV_CLK_APB2_DIV@
+#define ADRV_CLK_APB3_DIV           @ADRV_CLK_APB3_DIV@
+#define ADRV_CLK_APB4_DIV           @ADRV_CLK_APB4_DIV@
+#define ADRV_CLK_FLASH_LATENCY      @ADRV_CLK_FLASH_LATENCY@
+
+#endif /* ADRV_CLOCK_CONFIG_H */
