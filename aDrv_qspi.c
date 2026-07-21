@@ -1,5 +1,7 @@
 #include "aDrv_qspi.h"
 #include "stm32h7xx_ll_bus.h"
+#include <string.h>
+#include <stdio.h>
 
 static void prv_EnableClock(void)
 {
@@ -35,6 +37,7 @@ static aDrvStatus_t prv_ConfigGpio(const aDrvQspiConfig_t *config, aDrvQspiHandl
 
     if (aDrvParseGpio(config->csPin, &handle->csPinInfo) != ADRV_OK)
         return ADRV_INVALID_PARAM;
+    handle->csAF = config->csAF;
     gpio_init.Pin = handle->csPinInfo.pinMask;
     gpio_init.Alternate = config->csAF;
     gpio_init.Pull = LL_GPIO_PULL_UP;
@@ -96,38 +99,20 @@ static void prv_DeInitGpio(aDrvQspiHandle_t *handle)
     LL_GPIO_Init(handle->io3PinInfo.port, &gpio_init);
 }
 
-static void prv_send_cmd(QUADSPI_TypeDef *q, aDrvQspiCmd_t *cmd)
+/* HAL MSP callbacks — empty, GPIO/clock done in aDrv */
+void HAL_QSPI_MspInit(QSPI_HandleTypeDef *hqspi)
 {
-    uint32_t ccr = cmd->Instruction & 0xFF;
-    ccr |= cmd->InstructionMode;
-    ccr |= cmd->AddressMode;
-    ccr |= cmd->AddressSize;
-    ccr |= cmd->AlternateByteMode;
-    ccr |= cmd->AlternateBytesSize;
-    ccr |= cmd->DataMode;
-    ccr |= cmd->DdrMode;
-    ccr |= cmd->SIOOMode;
-    ccr |= (cmd->DummyCycles << 18);
-    ccr |= cmd->FunctionalMode;
-
-    q->DLR = cmd->NbData;
-    q->AR  = cmd->Address;
-    q->ABR = cmd->AlternateBytes;
-    q->CCR = ccr;
+    (void)hqspi;
 }
 
-static int prv_poll_tcf(QUADSPI_TypeDef *q, uint32_t timeout)
+void HAL_QSPI_MspDeInit(QSPI_HandleTypeDef *hqspi)
 {
-    while (timeout--)
-    {
-        if (q->SR & QUADSPI_SR_TCF)
-        {
-            q->FCR = QUADSPI_FCR_CTCF;
-            return 1;
-        }
-    }
-    return 0;
+    (void)hqspi;
 }
+
+/* ------------------------------------------------------------------ */
+/*  Public API                                                         */
+/* ------------------------------------------------------------------ */
 
 void aDrvQspiConfigStructInit(aDrvQspiConfig_t *config)
 {
@@ -161,16 +146,9 @@ void aDrvQspiHandleStructInit(aDrvQspiHandle_t *handle)
 {
     if (handle == NULL) return;
 
-    handle->Instance = NULL;
+    memset(handle, 0, sizeof(*handle));
     handle->qspiId = ADRV_QSPI_MAX;
     handle->init_ok = 0;
-
-    handle->clkPinInfo = (aDrvGpioInfo_t){NULL, 0, 0, 0};
-    handle->csPinInfo  = (aDrvGpioInfo_t){NULL, 0, 0, 0};
-    handle->io0PinInfo = (aDrvGpioInfo_t){NULL, 0, 0, 0};
-    handle->io1PinInfo = (aDrvGpioInfo_t){NULL, 0, 0, 0};
-    handle->io2PinInfo = (aDrvGpioInfo_t){NULL, 0, 0, 0};
-    handle->io3PinInfo = (aDrvGpioInfo_t){NULL, 0, 0, 0};
 }
 
 aDrvStatus_t aDrvQspiInitStatic(const aDrvQspiConfig_t *config, aDrvQspiHandle_t *handle)
@@ -180,7 +158,7 @@ aDrvStatus_t aDrvQspiInitStatic(const aDrvQspiConfig_t *config, aDrvQspiHandle_t
 
     aDrvQspiHandleStructInit(handle);
 
-    handle->Instance = QUADSPI;
+    handle->hal.Instance = QUADSPI;
     handle->qspiId = ADRV_QSPI_1;
 
     prv_EnableClock();
@@ -192,20 +170,23 @@ aDrvStatus_t aDrvQspiInitStatic(const aDrvQspiConfig_t *config, aDrvQspiHandle_t
     }
 
     QUADSPI_TypeDef *q = QUADSPI;
-
-    q->CR = 0;
-    q->CR = ((config->clockPrescaler & 0xFF) << 24)
-          | ((config->fifoThreshold & 0x1F) << 8)
-          | (config->sampleShifting ? QUADSPI_CR_SSHIFT : 0)
-          | (config->dualFlash ? QUADSPI_CR_DFM : 0);
-
-    q->DCR = ((config->flashSize & 0x1F) << 16)
-           | ((config->chipSelectHighTime & 0x7) << 8)
-           | (config->clockMode ? QUADSPI_DCR_CKMODE : 0);
-
     q->FCR = QUADSPI_FCR_CTCF | QUADSPI_FCR_CTEF | QUADSPI_FCR_CSMF | QUADSPI_FCR_CTOF;
 
-    q->CR |= QUADSPI_CR_EN;
+    handle->hal.Init.ClockPrescaler     = config->clockPrescaler;
+    handle->hal.Init.FifoThreshold      = config->fifoThreshold;
+    handle->hal.Init.SampleShifting     = config->sampleShifting ? QSPI_SAMPLE_SHIFTING_HALFCYCLE
+                                                                  : QSPI_SAMPLE_SHIFTING_NONE;
+    handle->hal.Init.FlashSize          = config->flashSize;
+    handle->hal.Init.ChipSelectHighTime = config->chipSelectHighTime;
+    handle->hal.Init.ClockMode          = config->clockMode ? QSPI_CLOCK_MODE_3 : QSPI_CLOCK_MODE_0;
+    handle->hal.Init.FlashID            = QSPI_FLASH_ID_1;
+    handle->hal.Init.DualFlash          = config->dualFlash ? QSPI_DUALFLASH_ENABLE : QSPI_DUALFLASH_DISABLE;
+
+    if (HAL_QSPI_Init(&handle->hal) != HAL_OK)
+    {
+        prv_DisableClock();
+        return ADRV_ERROR;
+    }
 
     handle->init_ok = 1;
     return ADRV_OK;
@@ -213,19 +194,28 @@ aDrvStatus_t aDrvQspiInitStatic(const aDrvQspiConfig_t *config, aDrvQspiHandle_t
 
 aDrvStatus_t aDrvQspiDeInitStatic(aDrvQspiHandle_t *handle)
 {
-    if (handle == NULL || handle->Instance == NULL)
+    if (handle == NULL || handle->init_ok == 0)
         return ADRV_INVALID_PARAM;
 
-    QUADSPI_TypeDef *q = handle->Instance;
-    q->CR &= ~QUADSPI_CR_EN;
+    HAL_QSPI_DeInit(&handle->hal);
 
     prv_DeInitGpio(handle);
     prv_DisableClock();
 
-    handle->Instance = NULL;
     handle->init_ok = 0;
-
     return ADRV_OK;
+}
+
+/* ------------------------------------------------------------------ */
+
+static void qspi_dbg(uint8_t ins, uint32_t addr, uint32_t nb, uint32_t rx)
+{
+    QUADSPI_TypeDef *q = QUADSPI;
+    printf("CCR=0x%08lX DLR=%lu AR=0x%08lX SR=0x%08lX CR=0x%08lX\n",
+           q->CCR, q->DLR, q->AR, q->SR, q->CR);
+    printf("postCCR SR=0x%08lX BUSY=%d CR=0x%08lX\n",
+           q->SR, (q->SR & QUADSPI_SR_BUSY) ? 1 : 0, q->CR);
+    printf("aDbg: ins=0x%02X nb=%lu rx=%lu\n", ins, nb, rx);
 }
 
 aDrvStatus_t aDrvQspiCommand(aDrvQspiHandle_t *handle, aDrvQspiCmd_t *cmd)
@@ -233,17 +223,30 @@ aDrvStatus_t aDrvQspiCommand(aDrvQspiHandle_t *handle, aDrvQspiCmd_t *cmd)
     if (handle == NULL || handle->init_ok == 0 || cmd == NULL)
         return ADRV_INVALID_PARAM;
 
-    QUADSPI_TypeDef *q = handle->Instance;
+    QSPI_CommandTypeDef hcmd;
 
-    q->FCR = QUADSPI_FCR_CTCF | QUADSPI_FCR_CTEF;
+    hcmd.Instruction          = cmd->Instruction & 0xFF;
+    hcmd.Address              = cmd->Address;
+    hcmd.AlternateBytes       = cmd->AlternateBytes;
+    hcmd.AddressSize          = cmd->AddressSize;
+    hcmd.AlternateBytesSize   = cmd->AlternateBytesSize;
+    hcmd.DummyCycles          = cmd->DummyCycles;
+    hcmd.InstructionMode      = cmd->InstructionMode;
+    hcmd.AddressMode          = cmd->AddressMode;
+    hcmd.AlternateByteMode    = cmd->AlternateByteMode;
+    hcmd.DataMode             = cmd->DataMode;
+    hcmd.NbData               = cmd->NbData;
+    hcmd.DdrMode              = cmd->DdrMode;
+    hcmd.DdrHoldHalfCycle     = QSPI_DDR_HHC_ANALOG_DELAY;
+    hcmd.SIOOMode             = cmd->SIOOMode;
 
-    prv_send_cmd(q, cmd);
+    HAL_StatusTypeDef hs = HAL_QSPI_Command(&handle->hal, &hcmd, HAL_QSPI_TIMEOUT_DEFAULT_VALUE);
 
-    if (cmd->NbData == 0)
-    {
-        if (!prv_poll_tcf(q, ADRV_QSPI_TIMEOUT_DEFAULT))
-            return ADRV_TIMEOUT;
-    }
+    qspi_dbg(cmd->Instruction, cmd->Address, cmd->NbData,
+             (cmd->FunctionalMode == ADRV_QSPI_FMODE_INDIRECT_READ) ? cmd->NbData : 0);
+
+    if (hs != HAL_OK)
+        return (hs == HAL_TIMEOUT) ? ADRV_TIMEOUT : ADRV_ERROR;
 
     return ADRV_OK;
 }
@@ -253,24 +256,8 @@ aDrvStatus_t aDrvQspiTransmit(aDrvQspiHandle_t *handle, const uint8_t *data, uin
     if (handle == NULL || handle->init_ok == 0 || data == NULL || len == 0)
         return ADRV_INVALID_PARAM;
 
-    QUADSPI_TypeDef *q = handle->Instance;
-    uint32_t i;
-
-    for (i = 0; i < len; i++)
-    {
-        uint32_t timeout = ADRV_QSPI_TIMEOUT_DEFAULT;
-        while ((q->SR & QUADSPI_SR_FTF) == 0)
-        {
-            if (--timeout == 0)
-                return ADRV_TIMEOUT;
-        }
-        *(volatile uint8_t *)&q->DR = data[i];
-    }
-
-    if (!prv_poll_tcf(q, ADRV_QSPI_TIMEOUT_DEFAULT))
-        return ADRV_TIMEOUT;
-
-    return ADRV_OK;
+    HAL_StatusTypeDef hs = HAL_QSPI_Transmit(&handle->hal, (uint8_t *)data, HAL_QSPI_TIMEOUT_DEFAULT_VALUE);
+    return (hs == HAL_OK) ? ADRV_OK : ADRV_TIMEOUT;
 }
 
 aDrvStatus_t aDrvQspiReceive(aDrvQspiHandle_t *handle, uint8_t *data, uint32_t len)
@@ -278,22 +265,42 @@ aDrvStatus_t aDrvQspiReceive(aDrvQspiHandle_t *handle, uint8_t *data, uint32_t l
     if (handle == NULL || handle->init_ok == 0 || data == NULL || len == 0)
         return ADRV_INVALID_PARAM;
 
-    QUADSPI_TypeDef *q = handle->Instance;
-    uint32_t i;
+    HAL_StatusTypeDef hs = HAL_QSPI_Receive(&handle->hal, data, HAL_QSPI_TIMEOUT_DEFAULT_VALUE);
+    return (hs == HAL_OK) ? ADRV_OK : ADRV_TIMEOUT;
+}
 
-    for (i = 0; i < len; i++)
-    {
-        uint32_t timeout = ADRV_QSPI_TIMEOUT_DEFAULT;
-        while ((q->SR & QUADSPI_SR_FTF) == 0)
-        {
-            if (--timeout == 0)
-                return ADRV_TIMEOUT;
-        }
-        data[i] = (uint8_t)q->DR;
-    }
+/* ------------------------------------------------------------------ */
+/*  CS manual / auto  (LL GPIO, no HAL)                                */
+/* ------------------------------------------------------------------ */
 
-    if (!prv_poll_tcf(q, ADRV_QSPI_TIMEOUT_DEFAULT))
-        return ADRV_TIMEOUT;
+void aDrvQspiCsManual(aDrvQspiHandle_t *handle, bool low)
+{
+    if (handle == NULL || handle->init_ok == 0) return;
 
-    return ADRV_OK;
+    LL_GPIO_InitTypeDef gpio_init = {0};
+    gpio_init.Pin       = handle->csPinInfo.pinMask;
+    gpio_init.Mode      = LL_GPIO_MODE_OUTPUT;
+    gpio_init.Speed     = LL_GPIO_SPEED_FREQ_VERY_HIGH;
+    gpio_init.OutputType = LL_GPIO_OUTPUT_PUSHPULL;
+    gpio_init.Pull      = LL_GPIO_PULL_NO;
+    LL_GPIO_Init(handle->csPinInfo.port, &gpio_init);
+
+    if (low)
+        LL_GPIO_ResetOutputPin(handle->csPinInfo.port, handle->csPinInfo.pinMask);
+    else
+        LL_GPIO_SetOutputPin(handle->csPinInfo.port, handle->csPinInfo.pinMask);
+}
+
+void aDrvQspiCsAuto(aDrvQspiHandle_t *handle)
+{
+    if (handle == NULL || handle->init_ok == 0) return;
+
+    LL_GPIO_InitTypeDef gpio_init = {0};
+    gpio_init.Pin       = handle->csPinInfo.pinMask;
+    gpio_init.Mode      = LL_GPIO_MODE_ALTERNATE;
+    gpio_init.Speed     = LL_GPIO_SPEED_FREQ_VERY_HIGH;
+    gpio_init.OutputType = LL_GPIO_OUTPUT_PUSHPULL;
+    gpio_init.Pull      = LL_GPIO_PULL_UP;
+    gpio_init.Alternate = handle->csAF;
+    LL_GPIO_Init(handle->csPinInfo.port, &gpio_init);
 }
