@@ -9,6 +9,7 @@ set(ADRV_SOURCES
     aDrv_basic.c
     aDrv_usart.c
     aDrv_qspi.c
+    aDrv_hsem.c
 )
 
 # ── 外设开关默认值（adrv_hal_defaults.cmake → aDrv_config.cmake 覆盖）─
@@ -43,6 +44,7 @@ set(ADRV_PUBLIC_HEADERS
     inc/aDrv_can.h
     inc/aDrv_dma.h
     inc/aDrv_gpio.h
+    inc/aDrv_hsem.h
     inc/aDrv_qspi.h
     inc/aDrv_spi.h
     inc/aDrv_usart.h
